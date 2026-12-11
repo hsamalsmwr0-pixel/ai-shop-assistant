@@ -220,7 +220,7 @@ async def open_handoff(conversation_id: uuid.UUID, reason: str = "customer_reque
 
 @router.post("/handoffs/{handoff_id}/resolve")
 async def resolve_handoff(handoff_id: uuid.UUID, assigned_to: str = "", db: AsyncSession = Depends(get_db)):
-    handoff = await db.get(HumanHandoff, handoff_id)
+    handoff = await db.scalar(select(HumanHandoff).options(selectinload(HumanHandoff.conversation)).where(HumanHandoff.id == handoff_id))
     if handoff is None:
         raise HTTPException(status_code=404, detail="Handoff not found")
     handoff.status = "resolved"
