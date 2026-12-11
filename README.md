@@ -44,6 +44,18 @@ All routes are under `/api/v1`.
 | Open/resolve human handoff | `POST /conversations/{conversation_id}/handoff`, `POST /handoffs/{handoff_id}/resolve` |
 | Run catalogue-grounded reply | `POST /conversations/{conversation_id}/assistant-reply` |
 
+## Facebook Messenger webhook configuration
+
+For the first live Messenger connection, configure these deployment environment variables:
+
+- `META_VERIFY_TOKEN`: a random verification string entered in the Meta webhook settings.
+- `META_APP_SECRET`: the Meta app secret used to validate webhook signatures.
+- `META_PAGE_ID`: the Facebook Page ID subscribed to the webhook.
+- `META_TENANT_ID`: the UUID of the active store record in the `tenants` table.
+- `META_PAGE_ACCESS_TOKEN`: the Page access token used by the Messenger Send API.
+
+The initial connector is configured for one Facebook Page per deployment. Do not commit real tokens or secrets. Multi-page connections require secure per-tenant token storage and management before production rollout.
+
 ## Important implementation boundaries
 
 - The current assistant is a safe retrieval/rules MVP, not yet a connected generative language model. Product answers are grounded in the store catalogue; shipping, warranty, and policy knowledge still need dedicated store data before automated answers can be enabled for those topics.
