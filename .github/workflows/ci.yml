@@ -19,4 +19,4 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r ../requirements.txt
       - run: ruff check --select E4,E7,E9,F app tests
-      - run: pytest -q
+      - run: PYTHONPATH=. pytest -q
