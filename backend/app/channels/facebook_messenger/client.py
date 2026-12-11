@@ -1,8 +1,11 @@
 import httpx
+
 from app.core.config import settings
+
 
 class MessengerAPIError(RuntimeError):
     pass
+
 
 class MessengerClient:
     def __init__(self, page_access_token: str | None = None) -> None:
@@ -17,12 +20,16 @@ class MessengerClient:
             "messaging_type": "RESPONSE",
             "message": {"text": text},
         }
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.post(
-                f"{self.base_url}/me/messages",
-                params={"access_token": self.token},
-                json=payload,
-            )
-        if response.is_error:
-            raise MessengerAPIError(f"Meta Send API returned HTTP {response.status_code}")
-        return response.json()
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.post(
+                    f"{self.base_url}/me/messages",
+                    params={"access_token": self.token},
+                    json=payload,
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPError as exc:
+            raise MessengerAPIError("Meta Send API request failed") from exc
+        except ValueError as exc:
+            raise MessengerAPIError("Meta Send API returned invalid JSON") from exc
