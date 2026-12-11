@@ -242,22 +242,23 @@ async def assistant_reply(conversation_id: uuid.UUID, data: AssistantInput, db: 
     conversation = await db.get(Conversation, conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.status == "human_pending":
-        return {"reply": "محادثتك لدى موظف المتجر حالياً.", "requires_human": True, "grounded": False}
 
     inbound = await db.scalar(select(Message).where(
         Message.conversation_id == conversation_id,
         Message.platform_message_id == data.platform_message_id,
     ))
-    if inbound is None:
-        inbound = Message(
-            conversation_id=conversation_id,
-            platform_message_id=data.platform_message_id,
-            direction="inbound",
-            content=data.text,
-        )
-        db.add(inbound)
-        await db.flush()
+    if inbound is not None:
+        return {"reply": None, "duplicate": True, "requires_human": conversation.status == "human_pending"}
+
+    db.add(Message(
+        conversation_id=conversation_id,
+        platform_message_id=data.platform_message_id,
+        direction="inbound",
+        content=data.text,
+    ))
+    if conversation.status == "human_pending":
+        await db.commit()
+        return {"reply": None, "duplicate": False, "requires_human": True, "grounded": False}
 
     result = await answer_from_catalog(db, conversation.tenant_id, data.text)
     if result.requires_human:
@@ -269,12 +270,24 @@ async def assistant_reply(conversation_id: uuid.UUID, data: AssistantInput, db: 
             handoff.reason = "insufficient_catalog_data"
         conversation.status = "human_pending"
 
-    reply_id = f"assistant:{uuid.uuid4()}"
     db.add(Message(
         conversation_id=conversation_id,
-        platform_message_id=reply_id,
+        platform_message_id=f"assistant:{uuid.uuid4()}",
         direction="outbound",
         content=result.text,
     ))
     await db.commit()
-    return {"reply": result.text, "requires_human": result.requires_human, "grounded": result.grounded}
+    return {"reply": result.text, "duplicate": False, "requires_human": result.requires_human, "grounded": result.grounded}
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(order_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    order = await db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status not in {"pending_confirmation", "confirmed"}:
+        raise HTTPException(status_code=409, detail="This order cannot be cancelled")
+    order.status = "cancelled"
+    await db.commit()
+    await db.refresh(order)
+    return order
