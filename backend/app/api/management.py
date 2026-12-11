@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_db
 from app.models import Conversation, HumanHandoff, Message, Order, OrderItem, Product, Tenant
+from app.services.catalog_assistant import answer_from_catalog
 
 router = APIRouter(tags=["store management"])
 
@@ -31,6 +32,11 @@ class MessageInput(BaseModel):
     platform_message_id: str = Field(min_length=1, max_length=180)
     direction: str = Field(pattern="^(inbound|outbound)$")
     content: str = Field(min_length=1)
+
+
+class AssistantInput(BaseModel):
+    platform_message_id: str = Field(min_length=1, max_length=180)
+    text: str = Field(min_length=1, max_length=4000)
 
 
 class OrderLineInput(BaseModel):
@@ -229,3 +235,46 @@ async def resolve_handoff(handoff_id: uuid.UUID, assigned_to: str = "", db: Asyn
     await db.commit()
     await db.refresh(handoff)
     return handoff
+
+
+@router.post("/conversations/{conversation_id}/assistant-reply")
+async def assistant_reply(conversation_id: uuid.UUID, data: AssistantInput, db: AsyncSession = Depends(get_db)):
+    conversation = await db.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if conversation.status == "human_pending":
+        return {"reply": "محادثتك لدى موظف المتجر حالياً.", "requires_human": True, "grounded": False}
+
+    inbound = await db.scalar(select(Message).where(
+        Message.conversation_id == conversation_id,
+        Message.platform_message_id == data.platform_message_id,
+    ))
+    if inbound is None:
+        inbound = Message(
+            conversation_id=conversation_id,
+            platform_message_id=data.platform_message_id,
+            direction="inbound",
+            content=data.text,
+        )
+        db.add(inbound)
+        await db.flush()
+
+    result = await answer_from_catalog(db, conversation.tenant_id, data.text)
+    if result.requires_human:
+        handoff = await db.scalar(select(HumanHandoff).where(HumanHandoff.conversation_id == conversation_id))
+        if handoff is None:
+            db.add(HumanHandoff(conversation_id=conversation_id, reason="insufficient_catalog_data", status="open"))
+        else:
+            handoff.status = "open"
+            handoff.reason = "insufficient_catalog_data"
+        conversation.status = "human_pending"
+
+    reply_id = f"assistant:{uuid.uuid4()}"
+    db.add(Message(
+        conversation_id=conversation_id,
+        platform_message_id=reply_id,
+        direction="outbound",
+        content=result.text,
+    ))
+    await db.commit()
+    return {"reply": result.text, "requires_human": result.requires_human, "grounded": result.grounded}
