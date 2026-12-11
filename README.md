@@ -1,36 +1,55 @@
 # AI Shop Assistant
 
-Multi-tenant customer-service assistant for **Facebook Pages and Facebook Messenger**.
+A multi-store assistant backend for Facebook Pages and Facebook Messenger. The first release focuses on accurate product answers, conversation history, order confirmation, and escalation to a human employee.
 
-## First-release scope
-- Product and price enquiries grounded in shop-managed catalog data.
-- Delivery, warranty, and after-sales information.
-- Order-detail collection with explicit customer confirmation.
-- Human escalation when requested or when information is uncertain.
+## Current backend capabilities
 
-## Architecture
-Facebook Page / Messenger -> Meta Webhooks -> FastAPI -> Messenger adapter -> business services -> PostgreSQL.
+- FastAPI application and health endpoint.
+- Verified Meta webhook foundation (GET verification and POST signature validation).
+- Tenant-scoped product catalogue with price, currency, availability, and archive support.
+- Conversation and message persistence with duplicate-message protection.
+- Orders with item-level price snapshots and explicit `pending_confirmation` then `confirmed` lifecycle.
+- Human handoff records and conversation status management.
+- A deterministic, catalogue-grounded assistant service. It only answers when a product name matches an active catalogue item; otherwise it requests human assistance rather than inventing store facts.
+- PostgreSQL async persistence and an initial Alembic migration.
+- GitHub Actions lint and test workflow.
 
-## Run locally
-Requires Python 3.11+ and Docker Compose.
+## Local setup
+
+From the repository root:
 
 ```bash
 cp .env.example .env
 docker compose up -d db
-python -m venv .venv
-# Windows: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --app-dir backend --reload
+cd backend
+python -m pip install -r ../requirements.txt
+alembic upgrade head
+uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs and check /api/v1/health.
+API documentation is available at `/docs`.
 
-## Meta webhook
-Callback URL: https://YOUR_PUBLIC_HOST/api/v1/webhooks/meta
-Set the same META_VERIFY_TOKEN in Meta Developer settings and .env.
-POST requests require X-Hub-Signature-256 validation using META_APP_SECRET.
-Never commit access tokens or app secrets.
+## Management API overview
 
-## Current status
-Backend foundation, health endpoint, webhook verification, signature validation, Messenger Send API client, initial models, and tests. AI orchestration, complete order workflow, migrations, dashboard, and production human-handoff workflow are subsequent milestones.
+All routes are under `/api/v1`.
+
+| Capability | Route |
+|---|---|
+| Create/list products | `POST/GET /tenants/{tenant_id}/products` |
+| Update/archive product | `PATCH/DELETE /tenants/{tenant_id}/products/{product_id}` |
+| Create/list conversations | `POST/GET /tenants/{tenant_id}/conversations` |
+| Store/list messages | `POST/GET /conversations/{conversation_id}/messages` |
+| Create order awaiting confirmation | `POST /tenants/{tenant_id}/orders` |
+| Confirm order | `POST /orders/{order_id}/confirm` |
+| Open/resolve human handoff | `POST /conversations/{conversation_id}/handoff`, `POST /handoffs/{handoff_id}/resolve` |
+| Run catalogue-grounded reply | `POST /conversations/{conversation_id}/assistant-reply` |
+
+## Important implementation boundaries
+
+- The current assistant is a safe retrieval/rules MVP, not yet a connected generative language model. Product answers are grounded in the store catalogue; shipping, warranty, and policy knowledge still need dedicated store data before automated answers can be enabled for those topics.
+- The management endpoints are development APIs and do not yet include staff authentication/authorization. Do not expose them publicly until authentication and tenant access controls are added.
+- The Meta webhook currently verifies and parses events; full event-to-tenant mapping and automatic Messenger send/receive orchestration remain integration work.
+- Configure real Meta credentials only through deployment environment secrets. Never commit access tokens or app secrets.
+- Run `alembic upgrade head` before starting the API against a new database.
+
+See [docs/architecture.md](docs/architecture.md) for the system design.
